@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Nifty 500 analyst</title>
-<meta name="claude:search" content="A phone-first swing trading app for India's Nifty 500 stocks, updated from NSE end-of-day prices. See the market overview, screen stocks, find stocks that triggered swing setups such as pullbacks and breakouts with entry, stop and target levels, and backtest each setup with a portfolio equity curve against the Nifty 50. Looks like a clean iPhone finance app with a bottom tab bar and green and red price colours.">
+<meta name="claude:search" content="A phone-first swing trading app for India's Nifty 500 stocks, updated from NSE end-of-day prices. See the market overview, screen stocks, find stocks that triggered swing setups such as pullbacks and breakouts with entry, stop and target levels, and backtest each setup with a portfolio equity curve against the Nifty 50, and practise with a virtual paper trading account. Looks like a clean iPhone finance app with a bottom tab bar and green and red price colours.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -83,7 +83,7 @@ select{min-height:40px;border-radius:10px;border:1px solid var(--line);backgroun
 .card .kv b{display:block;color:var(--ink);font-size:15px;font-variant-numeric:tabular-nums}
 .note{color:var(--mut);font-size:13px;margin:16px 0}
 .empty{text-align:center;color:var(--mut);padding:48px 16px}
-nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(5,1fr);background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(6,1fr);background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 nav.tabs a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:56px;color:var(--mut);text-decoration:none;font-size:11px;font-weight:500}
 nav.tabs a svg{width:24px;height:24px}
 nav.tabs a[aria-current=page]{color:var(--gi)}
@@ -146,6 +146,8 @@ table.tt td{padding:8px 8px 8px 0;border-bottom:1px solid var(--line);vertical-a
 table.tt small{color:var(--mut)}
 .live{display:inline-flex;align-items:center;gap:6px}.live i{width:8px;height:8px;border-radius:4px;background:var(--g)}
 .live.old i{background:#e8a100}
+#paper{scroll-margin-top:72px}
+.pos{background:var(--mist);border-radius:14px;padding:12px;margin-top:8px;font-size:15px}.pos small{color:var(--mut)}
 .chload{height:220px;margin-top:10px;display:grid;place-items:center;color:var(--mut);font-size:14px}
 </style>
 </head>
@@ -226,6 +228,20 @@ table.tt small{color:var(--mut)}
   </div>
 </section>
 
+<section id="v-paper" data-v="paper" hidden>
+  <div class="wrap">
+    <div id="ptSum"></div>
+    <h2>Open paper trades</h2>
+    <ul class="list" id="ptOpen"></ul>
+    <h2>Closed paper trades</h2>
+    <div id="ptClosed"></div>
+    <h2>Account</h2>
+    <form class="bt" onsubmit="return false"><label>Starting capital ₹ (used when you reset)<input id="ptCap" type="number" inputmode="numeric" min="10000" step="10000"></label>
+    <button class="btn2" type="button" id="ptReset">Reset paper account</button></form>
+    <p class="note">Paper trades are virtual: buys fill at the latest NSE close, and stops and targets are checked against each new day’s high and low when prices update. No brokerage or taxes are deducted. Your paper account is saved in this browser only, so it won’t move to another phone and is lost if you clear website data.</p>
+  </div>
+</section>
+
 <section id="v-watch" data-v="watch" hidden>
   <div class="wrap">
     <h2>Watchlist</h2>
@@ -248,6 +264,7 @@ table.tt small{color:var(--mut)}
   <a href="#screener" data-t="screener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Screener</a>
   <a href="#swing" data-t="swing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c3-6 6-6 9 0s6 6 9 0"/></svg>Swing</a>
   <a href="#backtest" data-t="backtest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><path d="M7 15l4-4 3 3 5-6"/></svg>Backtest</a>
+  <a href="#paper" data-t="paper"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M8 15h3"/></svg>Paper</a>
   <a href="#watch" data-t="watch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg>Watchlist</a>
 </nav>
 
@@ -486,7 +503,7 @@ async function swing(){
   swingRows=r;
   el.innerHTML=r.length?r.map(({s,st,lv,more})=>`<li class="sw"><button class="row" data-t="${esc(s.t)}"><span class="nm"><b>${esc(s.t)}</b><small>${esc(s.n||'')}</small><span class="tags">${[st,...more].map(x=>`<span class="tag">${esc(x.n)}</span>`).join('')}${s.rv>=1.5?`<span class="tag">Vol ${num(s.rv,1)}×</span>`:''}</span></span><span class="px"><b>₹${fp(s.p)}</b><span class="pill ${s.pd<0?'neg':''}">${pct(s.pd,2)}</span></span></button>
     <div class="lv"><span><small>${st.entry==='stop'?'Buy above':'Entry ≈'}</small>₹${fp(lv.entry)}</span><span><small>Stop</small><b class="dn">₹${fp(lv.stop)}</b></span><span><small>Target</small><b class="up">₹${fp(lv.target)}</b></span><span><small>Risk</small>${num(lv.riskPct,1)}%</span></div>
-    <button class="lnk" data-bt="${esc(s.t)}" data-st="${st.k}">Backtest this setup on ${esc(s.t)}</button></li>`).join(''):`<li class="empty">No stock triggered ${st?'this setup':'any setup'} on the ${fd(D.meta.asOf)} close.</li>`;
+    <span style="display:flex;gap:18px;flex-wrap:wrap"><button class="lnk" data-bt="${esc(s.t)}" data-st="${st.k}">Backtest this setup</button><button class="lnk" data-pb="${esc(s.t)}">Paper buy</button></span></li>`).join(''):`<li class="empty">No stock triggered ${st?'this setup':'any setup'} on the ${fd(D.meta.asOf)} close.</li>`;
 }
 
 /* ---------- backtest view ---------- */
@@ -552,6 +569,78 @@ function chart2(svg,rows){const draw=()=>{const W=svg.clientWidth||320,Hh=svg.cl
   svg.innerHTML=grid+`<line x1="${pad.l}" x2="${W-pad.r}" y1="${y(100)}" y2="${y(100)}" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="3 4"/><path d="${p(2)}" fill="none" stroke="#5b7bd5" stroke-width="1.6"/><path d="${p(1)}" fill="none" stroke="var(--g)" stroke-width="2.2"/><text class="tip" x="${pad.l}" y="${Hh-4}" fill-opacity=".75">${fd(rows[0][0])}</text><text class="tip" x="${W-pad.r}" y="${Hh-4}" text-anchor="end" fill-opacity=".75">${fd(rows[rows.length-1][0])}</text>`};
   draw();if(svg._ro)svg._ro.disconnect();const ro=new ResizeObserver(draw);ro.observe(svg);svg._ro=ro}
 
+/* ---------- paper trading (kept in this browser only) ---------- */
+const PDEF={start:1000000,cash:1000000,open:[],closed:[],seq:1};
+let P=Object.assign({},PDEF,store.get('na.paper',{}));
+const psave=()=>store.set('na.paper',P);
+const inr0s=v=>(v<0?'−':'')+'₹'+inr0.format(Math.abs(Math.round(v)));
+const lastPx=t=>{const s=S.find(x=>x.t===t);return s?s.p:null};
+const dIdx=d=>D.meta.dates.indexOf(d);
+/* Close positions whose stop or target was hit on a later daily bar (gap opens fill at the open). */
+async function paperSweep(){
+  if(!P.open.length)return;
+  await loadBars(P.open.map(p=>p.t));
+  const keep=[];
+  for(const p of P.open){
+    const b=B[p.t];let hit=null;
+    if(b){const di=dIdx(p.d);for(let k=0;k<b.n;k++){if(b.i[k]<=di)continue;
+      if(p.stop&&b.o[k]<=p.stop){hit=[b.o[k],'Stop (gap)',b.i[k]];break}
+      if(p.stop&&b.l[k]<=p.stop){hit=[p.stop,'Stop',b.i[k]];break}
+      if(p.target&&b.o[k]>=p.target){hit=[b.o[k],'Target (gap)',b.i[k]];break}
+      if(p.target&&b.h[k]>=p.target){hit=[p.target,'Target',b.i[k]];break}}}
+    if(hit)closePos(p,hit[0],hit[1],D.meta.dates[hit[2]]);else keep.push(p);
+  }
+  P.open=keep;psave();
+}
+function closePos(p,px,why,d){P.cash+=p.qty*px;P.closed.unshift(Object.assign({},p,{exit:px,why,xd:d,pnl:p.qty*(px-p.entry)}))}
+function equity(){return P.cash+P.open.reduce((a,p)=>a+p.qty*(lastPx(p.t)??p.entry),0)}
+function paperForm(s){
+  const el=$('ptBox');if(!el)return;
+  const held=P.open.filter(p=>p.t===s.t);
+  const atr=(s.atr||2)/100*s.p,stop=s.p-bt.stopAtr*atr,target=s.p+bt.targetR*(s.p-stop);
+  const eq=equity(),qty=Math.max(1,Math.min(Math.floor(eq*bt.risk/100/(s.p-stop)),Math.floor(P.cash/s.p)));
+  el.innerHTML=`${held.map(p=>{const pl=p.qty*(s.p-p.entry);return `<div class="pos"><b>You hold ${p.qty} @ ₹${fp(p.entry)}</b> <span class="${cls(pl)}">${inr0s(pl)} (${pct((s.p/p.entry-1)*100)})</span><br><small>Stop ₹${fp(p.stop)} · Target ₹${fp(p.target)} · since ${fd(p.d)}</small></div>`}).join('')}
+    <form class="bt" id="ptForm" autocomplete="off" style="margin-top:8px">
+      <div class="two">
+        <label>Quantity<input id="ptQty" type="number" inputmode="numeric" min="1" step="1" value="${qty}"></label>
+        <label>Stop loss ₹<input id="ptStop" type="number" inputmode="decimal" step="0.05" value="${stop.toFixed(2)}"></label>
+        <label>Target ₹<input id="ptTgt" type="number" inputmode="decimal" step="0.05" value="${target.toFixed(2)}"></label>
+      </div>
+      <p class="note" id="ptInfo" style="margin:0"></p>
+      <button class="btn" type="submit">Paper buy at ₹${fp(s.p)}</button>
+    </form>`;
+  const info=()=>{const q=+$('ptQty').value||0,st=+$('ptStop').value||0,cost=q*s.p;
+    $('ptInfo').textContent=`Costs ${inr0s(cost)} of your ${inr0s(P.cash)} virtual cash. Risk to stop ${inr0s(q*Math.max(0,s.p-st))} (${num(q*Math.max(0,s.p-st)/eq*100,2)}% of equity). Quantity is sized for ${bt.risk}% risk, set on the Backtest tab.`};
+  info();$('ptForm').oninput=info;
+  $('ptForm').onsubmit=e=>{e.preventDefault();const q=Math.floor(+$('ptQty').value),st=+$('ptStop').value,tg=+$('ptTgt').value;
+    if(!(q>0)){$('ptInfo').textContent='Enter a quantity of at least 1.';return}
+    if(q*s.p>P.cash){$('ptInfo').textContent=`Not enough virtual cash: you have ${inr0s(P.cash)}.`;return}
+    if(st&&st>=s.p){$('ptInfo').textContent='The stop must be below the buy price.';return}
+    P.cash-=q*s.p;P.open.push({id:P.seq++,t:s.t,qty:q,entry:s.p,stop:st||null,target:tg>s.p?tg:null,d:D.meta.asOf});psave();
+    paperForm(s);$('ptInfo').textContent=`Bought ${q} ${s.t} at ₹${fp(s.p)}. See it on the Paper tab.`};
+}
+async function renderPaper(){
+  await paperSweep();
+  const eq=equity(),tot=eq-P.start,real=P.closed.reduce((a,c)=>a+c.pnl,0),wins=P.closed.filter(c=>c.pnl>0).length;
+  const k=(v,l,c='')=>`<div class="stat"><div class="v ${c}">${v}</div><div class="k">${l}</div></div>`;
+  $('ptSum').innerHTML=`<h2 style="margin-top:16px">${inr0s(eq)} <span class="${cls(tot)}" style="font-size:17px">${tot>=0?'+':''}${inr0s(tot)} (${pct(tot/P.start*100,2)})</span></h2>
+    <p class="note" style="margin-top:0">Virtual account value at the ${fd(D.meta.asOf)} close, started with ${inr0s(P.start)}.</p>
+    <div class="stats">${k(inr0s(P.cash),'Cash')}${k(P.open.length,'Open positions')}${k(inr0s(real),'Booked profit or loss',cls(real))}${k(P.closed.length?num(wins/P.closed.length*100,0)+'%':'–','Win rate, '+P.closed.length+' closed')}</div>`;
+  $('ptOpen').innerHTML=P.open.length?P.open.map(p=>{const px=lastPx(p.t)??p.entry,pl=p.qty*(px-p.entry);
+    return `<li class="sw"><button class="row" data-t="${esc(p.t)}"><span class="nm"><b>${esc(p.t)}</b><small>${p.qty} @ ₹${fp(p.entry)} on ${fd(p.d)}</small></span><span class="px"><b>₹${fp(px)}</b><span class="pill ${pl<0?'neg':''}">${inr0s(pl)}</span></span></button>
+    <div class="lv"><span><small>Stop</small><b class="dn">${p.stop?'₹'+fp(p.stop):'–'}</b></span><span><small>Target</small><b class="up">${p.target?'₹'+fp(p.target):'–'}</b></span><span><small>Return</small><b class="${cls(pl)}">${pct((px/p.entry-1)*100)}</b></span><span><button class="lnk" style="padding:0" data-pc="${p.id}">Sell</button></span></div></li>`}).join(''):'<li class="empty">No open paper trades. Open any stock, or a stock on the Swing tab, and use Paper buy.</li>';
+  $('ptClosed').innerHTML=P.closed.length?`<div class="scroll"><table class="tt"><thead><tr><th>Stock</th><th>Bought</th><th>Sold</th><th>Result</th><th>Why</th></tr></thead><tbody>${P.closed.slice(0,100).map(c=>`<tr><td><b>${esc(c.t)}</b><br><small>${c.qty} shares</small></td><td>${fd(c.d)}<br><small>₹${fp(c.entry)}</small></td><td>${fd(c.xd)}<br><small>₹${fp(c.exit)}</small></td><td class="${cls(c.pnl)}"><b>${inr0s(c.pnl)}</b><br><small>${pct((c.exit/c.entry-1)*100)}</small></td><td>${esc(c.why)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="note">Closed trades show here, with stop and target exits filled automatically from each day\u2019s high and low.</p>';
+}
+function paperEvents(){
+  document.addEventListener('click',e=>{const b=e.target.closest('[data-pc]');if(!b)return;e.stopPropagation();
+    const p=P.open.find(x=>x.id==b.dataset.pc);if(!p)return;const px=lastPx(p.t)??p.entry;
+    if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='Sell at ₹'+fp(px)+'?';setTimeout(()=>{if(b.isConnected){b.dataset.arm='';b.textContent='Sell'}},4000);return}
+    closePos(p,px,'Sold',D.meta.asOf);P.open=P.open.filter(x=>x!==p);psave();renderPaper()},true);
+  $('ptReset').onclick=()=>{const b=$('ptReset');if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='Tap again to erase all paper trades';setTimeout(()=>{b.dataset.arm='';b.textContent='Reset paper account'},4000);return}
+    const cap=Math.max(10000,Math.round(+$('ptCap').value||1000000));P=Object.assign({},PDEF,{start:cap,cash:cap,open:[],closed:[]});psave();b.dataset.arm='';b.textContent='Reset paper account';renderPaper()};
+  $('ptCap').value=P.start;
+}
+
 /* ---------- watchlist ---------- */
 function renderWatch(){
   const w=S.filter(s=>watch.has(s.t));
@@ -588,6 +677,7 @@ function open(t,re){
     ${(()=>{const b=B[s.t];if(!b)return `<p class="note" id="dSw">Checking swing setups…</p>`;const i=b.n-1;const hs=SETUPS.filter(st=>b.n>210&&st.test(b,i));
       return `<h2>Swing setups</h2>${hs.length?hs.map(st=>{const lv=setupLevels(b,st,bt);return `<div class="sw"><span class="tag">${esc(st.n)}</span><div class="lv" style="margin-top:8px"><span><small>${st.entry==='stop'?'Buy above':'Entry ≈'}</small>₹${fp(lv.entry)}</span><span><small>Stop</small><b class="dn">₹${fp(lv.stop)}</b></span><span><small>Target</small><b class="up">₹${fp(lv.target)}</b></span><span><small>Risk</small>${num(lv.riskPct,1)}%</span></div></div>`}).join(''):'<p class="note" style="margin-top:0">No setup triggered on the latest close.</p>'}
       <div class="chips" style="flex-wrap:wrap">${SETUPS.map(st=>`<button class="chip" data-bt="${esc(s.t)}" data-st="${st.k}">Backtest ${esc(st.n)}</button>`).join('')}</div>`})()}
+    <h2 id="paper">Paper trade</h2><div id="ptBox"></div>
     <h2>Technicals</h2>
     <div class="grid">${g('RSI (14)',num(s.rsi))}${g('MACD',num(s.macd,2))}${g('MACD signal',num(s.sig,2))}${g('ADX (14)',num(s.adx))}${g('ATR % of price',num(s.atr,2)+'%')}${g('Relative volume',num(s.rv,2)+'×')}${g('60-day return',`<span class="${cls(s.r60)}">${pct(s.r60)}</span>`)}${g('Prior 40-day high','₹'+fp(s.h40))}${g('20-day return',`<span class="${cls(s.r20)}">${pct(s.r20)}</span>`)}${g('Beta',num(s.beta,2))}</div>
     <h2>Fundamentals</h2>
@@ -597,6 +687,7 @@ function open(t,re){
     $('dSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;cur=b.dataset.r;store.set('na.dr',cur);segs()};segs()}
   const st=$('star');const upd=()=>{const on=watch.has(s.t);st.classList.toggle('on',on);st.setAttribute('aria-pressed',on);st.innerHTML=`<svg viewBox="0 0 24 24" fill="${on?'currentColor':'none'}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg>${on?'Watching':'Watch'}`};
   st.onclick=()=>{watch.has(s.t)?watch.delete(s.t):watch.add(s.t);store.set('na.watch',[...watch]);upd();renderWatch()};upd();
+  paperForm(s);
   if(!B[s.t]&&!re)loadBarShard(sk(s.t)).then(()=>{if(curT===t&&$('sheet').classList.contains('open')&&B[t])open(t,true)});
   if(re)return;
   $('sheet').classList.add('open');$('sheet').setAttribute('aria-hidden','false');document.body.style.overflow='hidden';
@@ -605,17 +696,19 @@ function open(t,re){
 function closeSheet(){curT=null;$('sheet').classList.remove('open');$('sheet').setAttribute('aria-hidden','true');document.body.style.overflow='';const c=$('dChart');if(c&&c._ro)c._ro.disconnect()}
 
 /* ---------- routing ---------- */
-const VIEWS={market:'Market',screener:'Screener',swing:'Swing setups',backtest:'Backtest',watch:'Watchlist'};
+const VIEWS={market:'Market',screener:'Screener',swing:'Swing setups',backtest:'Backtest',paper:'Paper trading',watch:'Watchlist'};
 function route(){
   let v=location.hash.slice(1);if(!VIEWS[v])v='market';
   document.querySelectorAll('section[data-v]').forEach(s=>s.hidden=s.dataset.v!==v);
   document.querySelectorAll('nav.tabs a').forEach(a=>a.dataset.t===v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   $('ttl').textContent=VIEWS[v];window.scrollTo(0,0);
   if(D&&v==='swing')swing();
+  if(D&&v==='paper')renderPaper();
 }
 addEventListener('hashchange',route);
 
 document.addEventListener('click',e=>{const x=e.target.closest('[data-bt]');if(x){bt.uni='one';bt.stock=x.dataset.bt;bt.setup=x.dataset.st;store.set('na.bt',bt);closeSheet();location.hash='backtest';btForm();runBT();return}
+  const pb=e.target.closest('[data-pb]');if(pb){open(pb.dataset.pb);setTimeout(()=>{const h=$('paper');if(h)h.scrollIntoView({block:'start'})},60);return}
   const c=e.target.closest('[data-sw]');if(c){swingSel=c.dataset.sw;store.set('na.sw',swingSel);swing();return}
   const b=e.target.closest('[data-t]');if(b&&!b.closest('nav'))open(b.dataset.t)});
 $('close').onclick=closeSheet;$('bd').onclick=closeSheet;
@@ -634,7 +727,7 @@ fetch('data.json').then(r=>r.json()).then(d=>{
   $('symList').innerHTML=S.map(s=>`<option value="${esc(s.t)}">${esc(s.n||'')}</option>`).join('');
   [...new Set(S.map(s=>s.sec))].sort().forEach(x=>{const o=document.createElement('option');o.value=x;o.textContent=x;$('sector').append(o)});
   $('sector').value=state.sector;$('sort').value=state.sort;
-  market();renderList();renderWatch();btForm();route();
+  market();renderList();renderWatch();btForm();paperEvents();route();
 }).catch(err=>{$('asof').querySelector('span').textContent='Could not load data';console.error(err)});
 route();
 }
