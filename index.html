@@ -144,7 +144,7 @@ table.tt{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric
 table.tt th{text-align:left;color:var(--mut);font-weight:500;font-size:12px;padding:6px 8px 6px 0;border-bottom:1px solid var(--line)}
 table.tt td{padding:8px 8px 8px 0;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}
 table.tt small{color:var(--mut)}
-.live{display:inline-flex;align-items:center;gap:6px}.live i{width:8px;height:8px;border-radius:4px;background:var(--g)}
+.live{display:inline-flex;align-items:center;gap:6px;border:0;background:var(--card);color:var(--mut);font-size:13px;min-height:36px;padding:0 12px;border-radius:18px}.live svg{width:15px;height:15px}.live i{width:8px;height:8px;border-radius:4px;background:var(--g)}
 .live.old i{background:#e8a100}
 #paper{scroll-margin-top:72px}
 .pos{background:var(--mist);border-radius:14px;padding:12px;margin-top:8px;font-size:15px}.pos small{color:var(--mut)}
@@ -152,7 +152,7 @@ table.tt small{color:var(--mut)}
 </style>
 </head>
 <body>
-<header class="top"><div class="wrap"><b id="ttl">Market</b><small id="asof" class="live"><i></i><span>Loading data…</span></small></div></header>
+<header class="top"><div class="wrap"><b id="ttl">Market</b><button id="asof" class="live" type="button" aria-label="Refresh data"><i></i><span>Loading data…</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button></div></header>
 
 <section id="v-market" data-v="market">
   <div class="band"><div class="wrap">
@@ -395,7 +395,7 @@ let listRows=[];
 
 /* ---------- daily bars (for swing setups and backtests) ---------- */
 const B={},BSH={};
-function loadBarShard(k){return BSH[k]||(BSH[k]=fetch('b/'+k+'.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{for(const t in d)B[t]=prep(d[t])}).catch(()=>{delete BSH[k]}))}
+function loadBarShard(k){return BSH[k]||(BSH[k]=fetch('b/'+k+'.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{for(const t in d)B[t]=prep(d[t])}).catch(()=>{delete BSH[k]}))}
 function loadBars(ts,onp){
   const ks=[...new Set(ts.map(sk))].filter(k=>(D.meta.shards||[]).includes(k));let done=0;
   onp&&onp(0,ks.length);
@@ -650,7 +650,7 @@ function renderWatch(){
 /* ---------- detail ---------- */
 const SH={},sk=t=>{const c=t[0].toUpperCase();return /[A-Z0-9]/.test(c)?c:'_'};
 function loadShard(t){const k=sk(t);if(!(D.meta.shards||[]).includes(k))return Promise.resolve();
-  return SH[k]||(SH[k]=fetch('h/'+k+'.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{Object.assign(H,d)}).catch(()=>{delete SH[k]}))}
+  return SH[k]||(SH[k]=fetch('h/'+k+'.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{Object.assign(H,d)}).catch(()=>{delete SH[k]}))}
 let curT=null;
 function open(t,re){
   const s=S.find(x=>x.t===t);if(!s)return;curT=t;
@@ -711,6 +711,7 @@ document.addEventListener('click',e=>{const x=e.target.closest('[data-bt]');if(x
   const pb=e.target.closest('[data-pb]');if(pb){open(pb.dataset.pb);setTimeout(()=>{const h=$('paper');if(h)h.scrollIntoView({block:'start'})},60);return}
   const c=e.target.closest('[data-sw]');if(c){swingSel=c.dataset.sw;store.set('na.sw',swingSel);swing();return}
   const b=e.target.closest('[data-t]');if(b&&!b.closest('nav'))open(b.dataset.t)});
+$('asof').onclick=()=>{$('asof').querySelector('span').textContent='Refreshing…';location.reload()};
 $('close').onclick=closeSheet;$('bd').onclick=closeSheet;
 addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
 $('q').addEventListener('input',e=>{state.q=e.target.value;state.lim=50;renderList()});
@@ -720,7 +721,7 @@ $('sort').addEventListener('change',e=>{state.sort=e.target.value;renderList()})
 $('more').addEventListener('click',()=>{state.lim+=50;renderList()});
 addEventListener('claude:export',e=>e.detail.setRows('#results',listRows.map(s=>({Symbol:s.t,Company:s.n||'',Sector:s.sec,Price:s.p,'20D %':s.r20,'60D %':s.r60,RSI:s.rsi,'P/E':s.pe,'ROE %':s.roe,'Trend score':s.score}))));
 
-fetch('data.json').then(r=>r.json()).then(d=>{
+fetch('data.json',{cache:'no-cache'}).then(r=>r.json()).then(d=>{
   D=d;S=d.stocks;H={'^NSEI':d.idx['Nifty 50']};S.forEach(s=>s.score=score(s));
   const age=(Date.now()-new Date(d.meta.asOf+'T18:30:00+05:30'))/864e5;
   $('asof').classList.toggle('old',age>4);$('asof').querySelector('span').textContent='NSE close '+fd(d.meta.asOf);
