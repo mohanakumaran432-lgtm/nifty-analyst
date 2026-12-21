@@ -1,0 +1,84 @@
+name: Daily NSE update
+
+on:
+  schedule:
+    - cron: '17 14 * * 1-5'   # 19:47 IST, after NSE publishes the day's bhavcopy
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['index.html', 'pipeline/*.py', 'pipeline/base.json', '.github/workflows/update.yml']
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install pandas pyarrow requests
+
+      - name: Load stored price history
+        run: |
+          cp pipeline/seed/yahoo.parquet pipeline/yahoo.parquet
+          if gh release view data >/dev/null 2>&1; then
+            gh release download data -D pipeline --clobber -p 'eq.parquet' -p 'idx.parquet'
+          else
+            cp pipeline/seed/eq.parquet pipeline/seed/idx.parquet pipeline/
+          fi
+
+      - name: Fetch new NSE sessions
+        run: python pipeline/fetch.py | tail -5
+
+      - name: Save price history
+        run: |
+          gh release view data >/dev/null 2>&1 || gh release create data --title "Price history store" --notes "NSE daily prices used by the daily update. Managed by the workflow."
+          gh release upload data pipeline/eq.parquet pipeline/idx.parquet --clobber
+
+      - name: Build site
+        run: |
+          mkdir -p site
+          cp index.html site/
+          python pipeline/build.py site
+          python -c "import json;print(json.load(open('site/data.json'))['meta']['asOf'])" > data-asof.txt
+          echo "Data as of $(cat data-asof.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+      # A small commit per new trading day keeps GitHub from pausing the schedule on a quiet repo.
+      - name: Record data date
+        run: |
+          if ! git diff --quiet -- data-asof.txt 2>/dev/null || ! git ls-files --error-unmatch data-asof.txt >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data-asof.txt
+            git commit -m "Data as of $(cat data-asof.txt)"
+            git push
+          fi
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
