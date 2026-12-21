@@ -136,6 +136,7 @@ form.bt label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:5
 form.bt .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media(min-width:640px){form.bt .two{grid-template-columns:repeat(3,minmax(0,1fr))}}
 form.bt input{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 10px;font-size:16px;width:100%}
+form.bt input:disabled{opacity:.6}
 .btn{min-height:48px;border-radius:12px;border:0;background:var(--g);color:#fff;font-weight:600;font-size:16px;padding:0 18px}
 .btn:disabled{opacity:.5}
 .btn2{min-height:48px;border-radius:12px;border:1px solid var(--line);background:none;font-weight:600;padding:0 18px}
@@ -410,7 +411,65 @@ function prep(b){
   const {c,h,l,v}=b,n=c.length,tr=c.map((x,i)=>i?Math.max(h[i]-l[i],Math.abs(h[i]-c[i-1]),Math.abs(l[i]-c[i-1])):h[i]-l[i]);
   const atr=new Array(n).fill(null);let a=null;for(let i=0;i<n;i++){a=a==null?tr[i]:(a*13+tr[i])/14;if(i>=13)atr[i]=a}
   const e12=ema(c,12),e26=ema(c,26),macd=c.map((_,i)=>e12[i]!=null&&e26[i]!=null?e12[i]-e26[i]:0),msig=ema(macd,9);
-  return Object.assign(b,{n,atr,s5:sma(c,5),e20:ema(c,20),s50:sma(c,50),s200:sma(c,200),r14:rsiA(c,14),r2:rsiA(c,2),va:sma(v,20),hi20:hiA(h,20),hi252:hiA(h,252),macd,msig,rng:h.map((x,i)=>x-l[i])});
+  return Object.assign(b,{n,atr,s5:sma(c,5),e20:ema(c,20),e50:ema(c,50),s50:sma(c,50),s200:sma(c,200),r14:rsiA(c,14),r2:rsiA(c,2),va:sma(v,20),tv20:sma(c.map((x,i)=>x*v[i]),20),hi20:hiA(h,20),hi252:hiA(h,252),macd,msig,rng:h.map((x,i)=>x-l[i])});
+}
+/* ---------- Strategy A — Trend-Filtered Pullback ----------
+   Rules are fixed (not taken from the backtest form). Everything is read on the signal day's close;
+   nothing after bar i is used to decide a signal. */
+const A={rsiLo:40,rsiHi:60,sRsiLo:45,sRsiHi:65,minTV:2e7,minPx:50,look:5,volX:1.2,wick:.3,window:3,gapAtr:.5,slAtr:.2,R:2,hold:20,risk:.5,maxPos:5,maxRisk:2.5};
+/* market filter on global date index di: Nifty 50 and Nifty 500 both close above their 200-session average */
+function mkOK(di){const m=D&&D.mk;if(!m)return false;
+  for(const k of['Nifty 50','Nifty 500']){const x=m[k];if(!x)return false;const j=di-x.s;if(j<0||j>=x.c.length)return false;const c=x.c[j],a=x.a[j];if(c==null||a==null||!(c>a))return false}
+  return true}
+function testA(b,i){
+  if(i<A.look+1)return false;
+  const c=b.c[i],o=b.o[i],h=b.h[i],l=b.l[i],r=b.r14[i];
+  if(b.s200[i]==null||b.s50[i]==null||b.e20[i]==null||b.e50[i]==null||r==null||b.tv20[i]==null||!(b.va[i-1]>0))return false;
+  if(!mkOK(b.i[i]))return false;                                                   /* market filter */
+  if(!(c>b.s200[i]&&b.s50[i]>b.s200[i]&&c>b.s50[i]))return false;                  /* stock trend */
+  if(!(r>=A.rsiLo&&r<=A.rsiHi))return false;
+  if(!(b.tv20[i]>=A.minTV&&c>=A.minPx))return false;                               /* liquidity and price */
+  let touch=false;                                                                 /* pullback: previous five sessions */
+  for(let k=i-A.look;k<i;k++){if(b.e20[k]==null||b.e50[k]==null)return false;if(b.l[k]<=b.e20[k])touch=true;if(b.c[k]<b.e50[k])return false}
+  if(!touch)return false;
+  if(!(c>b.e20[i]&&r>A.sRsiLo&&r<A.sRsiHi))return false;
+  return h>l&&c>o&&c>b.h[i-1]&&b.v[i]>=A.volX*b.va[i-1]&&(h-c)/(h-l)<=A.wick;       /* confirmation candle */
+}
+function levelsA(b,i){const entry=b.h[i],stop=b.l[i]-A.slAtr*b.atr[i];return {entry,stop,target:entry+A.R*(entry-stop),riskPct:(entry-stop)/entry*100}}
+/* One stock: buy-stop at the signal high, live for the next three sessions. An open above the trigger by at most
+   0.5 ATR fills at the open; a bigger gap cancels the trade. A signal while an earlier order is still live is a duplicate.
+   Later signals while a trade is open are kept as candidates (flag ov) for the portfolio, which allows one position per stock. */
+function runA(t,b,o,i0){
+  const tr=[],dead=k=>b.v[k]===0&&b.h[k]===b.l[k];   /* filled-in day with no trading: no fills */
+  let busy=-1,lastX=-1;
+  for(let i=Math.max(i0,200);i<b.n-1;i++){
+    if(i<=busy||!testA(b,i))continue;
+    const atr=b.atr[i];if(!atr)continue;
+    const trig=b.h[i],stop=b.l[i]-A.slAtr*atr,end=i+A.window;
+    let j=-1,entry=null,how='';busy=end;
+    for(let k=i+1;k<=end&&k<b.n;k++){
+      if(dead(k))continue;
+      if(b.o[k]>trig){busy=k;if(b.o[k]-trig<=A.gapAtr*atr){j=k;entry=b.o[k];how='Open'}break}
+      if(b.h[k]>=trig){busy=k;j=k;entry=trig;how='Trigger';break}
+    }
+    if(j<0)continue;
+    const risk=entry-stop,target=entry+A.R*risk;
+    let k=j,exit=null,why='';
+    for(;k<b.n;k++){
+      if(!dead(k)){   /* stop is checked before target, so a bar touching both counts as a stop */
+        if(k>j&&b.o[k]<=stop){exit=b.o[k];why='Stop (gap)';break}
+        if(b.l[k]<=stop){exit=stop;why='Stop';break}
+        if(k>j&&b.o[k]>=target){exit=b.o[k];why='Target (gap)';break}
+        if(b.h[k]>=target){exit=target;why='Target';break}
+      }
+      if(k-j+1>=A.hold){exit=b.c[k];why='Time';break}
+    }
+    if(exit==null){k=b.n-1;exit=b.c[k];why='Open'}
+    const ret=(exit/entry-1)*100-o.cost;
+    tr.push({t,sd:b.i[i],ed:b.i[j],xd:b.i[k],entry,stop,target,exit,why,ret,R:(exit-entry-entry*o.cost/100)/risk,days:k-j+1,rv:b.v[i]/(b.va[i-1]||1),how,ov:j<=lastX});
+    if(j>lastX)lastX=k;
+  }
+  return tr;
 }
 /* Each setup: test(b,i) is checked on the close of bar i. Entry is the next session's open,
    or for "stop" entries a buy-stop just above bar i's high that is only valid the next session. */
@@ -426,7 +485,9 @@ const SETUPS=[
   {k:'macd',n:'MACD bullish cross',d:'MACD crosses above its signal line while price is above the 50-day average and the 50 is above the 200.',
    test:(b,i)=>b.s200[i]&&i>0&&b.macd[i]>b.msig[i]&&b.macd[i-1]<=b.msig[i-1]&&b.c[i]>b.s50[i]&&b.s50[i]>b.s200[i]},
   {k:'high52',n:'Momentum near 52-week high',d:'Close within 3% of the 52-week high, up more than 15% over 60 sessions, RSI between 55 and 75.',
-   test:(b,i)=>b.hi252[i]&&i>=60&&b.c[i]>=.97*b.hi252[i]&&b.c[i]/b.c[i-60]>1.15&&b.r14[i]>=55&&b.r14[i]<=75}
+   test:(b,i)=>b.hi252[i]&&i>=60&&b.c[i]>=.97*b.hi252[i]&&b.c[i]/b.c[i-60]>1.15&&b.r14[i]>=55&&b.r14[i]<=75},
+  {k:'stratA',n:'Strategy A \u2014 Trend-Filtered Pullback',d:'Fixed rules. Market: Nifty 50 and Nifty 500 both close above their 200-day averages. Stock: close above the 50 and 200-day averages, 50 above 200, RSI(14) above 45 and at most 60, 20-day average traded value at least \u20b92 crore, price at least \u20b950. Pullback: a low in the previous five sessions touched the 20-day EMA, no close in them fell below the 50-day EMA, and the signal day closes above the 20-day EMA. Signal candle: green, closes above the prior day\u2019s high, volume at least 1.2\u00d7 its 20-day average, close in the top 30% of the day\u2019s range. Buy above the signal high within the next three sessions (at the open if it opens above by at most 0.5 ATR, skipped if more). Stop: signal low minus 0.2 ATR. Target 2R, otherwise exit at the close of the 20th session. Portfolio: 0.5% of equity risked per trade, at most five positions and 2.5% total risk, one position per stock.',
+   test:testA,entry:'stop',run:runA,levels:levelsA,fixed:{stopAtr:null,targetR:A.R,hold:A.hold,maxPos:A.maxPos,risk:A.risk},pf:'A'}
 ];
 const SET=Object.fromEntries(SETUPS.map(s=>[s.k,s]));
 const BTDEF={setup:'pullback',uni:'all',stock:'',period:'all',stopAtr:1.5,targetR:2,hold:10,cost:0.2,maxPos:5,risk:1};
@@ -435,6 +496,7 @@ let bt=Object.assign({},BTDEF,store.get('na.bt',{}));
 /* run one setup over one stock's bars; returns trades */
 function runStock(t,b,o,i0){
   const st=SET[o.setup],tr=[];let i=Math.max(i0,200);
+  if(st.run)return st.run(t,b,o,i0);
   while(i<b.n-1){
     if(!st.test(b,i)){i++;continue}
     const sig=i,j=i+1,atr=b.atr[i];if(!atr){i++;continue}
@@ -462,12 +524,15 @@ function runStock(t,b,o,i0){
   return tr;
 }
 function periodStart(p){const ds=D.meta.dates;if(p==='all')return Math.max(200,ds.findIndex(d=>d>='1996-06-01'));const y=+p;const last=new Date(ds[ds.length-1]);last.setFullYear(last.getFullYear()-y);const s=last.toISOString().slice(0,10);return Math.max(0,ds.findIndex(d=>d>=s))}
+/* first date both index 200-day averages exist (Strategy A cannot signal before it) */
+function mkStart(){const m=D.mk||{};let d=0;for(const k of['Nifty 50','Nifty 500']){const x=m[k];if(!x)return D.meta.dates.length;const j=x.a.findIndex(v=>v!=null);if(j<0)return D.meta.dates.length;d=Math.max(d,x.s+j)}return d}
 function backtest(o,ts){
-  const d0=periodStart(o.period);let trades=[];
+  const d0=SET[o.setup].pf==='A'?Math.max(periodStart(o.period),mkStart()):periodStart(o.period);let trades=[];
   for(const t of ts){const b=B[t];if(!b)continue;const i0=b.i.findIndex(x=>x>=d0);if(i0<0)continue;trades=trades.concat(runStock(t,b,o,i0))}
   trades.sort((a,b)=>a.ed-b.ed||b.rv-a.rv);
-  /* portfolio: start 100, risk o.risk% of equity per trade, at most o.maxPos open, each position at most equity/maxPos */
-  const ND=D.meta.dates.length;let eq=100,open=[],taken=[];const curve=new Array(ND).fill(null);let ti=0;
+  const ND=D.meta.dates.length;
+  if(SET[o.setup].pf==='A')return portfolioA(trades,d0,ND);
+  /* portfolio: start 100, risk o.risk% of equity per trade, at most o.maxPos open, each position at most equity/maxPos */let eq=100,open=[],taken=[];const curve=new Array(ND).fill(null);let ti=0;
   for(let d=d0;d<ND;d++){
     open=open.filter(p=>{if(p.xd<=d){eq+=p.pnl;return false}return true});
     while(ti<trades.length&&trades[ti].ed<d)ti++;
@@ -478,6 +543,27 @@ function backtest(o,ts){
   open.forEach(p=>eq+=p.pnl);curve[ND-1]=eq;
   return {trades,taken,curve,d0};
 }
+/* Strategy A portfolio: start 100. Equity = cash plus open positions marked at the previous close (known before the
+   open). Risk A.risk% of it per trade, at most A.maxPos positions, A.maxRisk% combined initial risk, one position per
+   stock, each position at most equity/maxPos and never more than the cash left. A position that exits on day d frees
+   its slot and cash from day d+1. The curve is marked to market at each close. */
+function portfolioA(trades,d0,ND){
+  let cash=100;const open=[],taken=[],curve=new Array(ND).fill(null);let ti=0,E=100;
+  const mark=(p,d)=>{const b=B[p.t],k=d-b.s;return p.alloc/p.entry*(k>=0&&k<b.n?b.c[k]:p.entry)};
+  for(let d=d0;d<ND;d++){
+    while(ti<trades.length&&trades[ti].ed<d)ti++;
+    while(ti<trades.length&&trades[ti].ed===d){const x=trades[ti++];
+      if(open.length>=A.maxPos||open.some(p=>p.t===x.t))continue;
+      const rp=(x.entry-x.stop)/x.entry,riskUsed=open.reduce((a,p)=>a+p.risk0,0);
+      const alloc=Math.min(E*A.risk/100/rp,E/A.maxPos,cash);if(!(alloc>0))continue;
+      const risk0=alloc*rp;if(riskUsed+risk0>E*A.maxRisk/100*(1+1e-9))continue;
+      Object.assign(x,{alloc,risk0,pnl:alloc*x.ret/100});cash-=alloc;open.push(x);taken.push(x)}
+    for(let q=open.length-1;q>=0;q--)if(open[q].xd<=d&&open[q].why!=='Open'){cash+=open[q].alloc+open[q].pnl;open.splice(q,1)}
+    E=cash+open.reduce((a,p)=>a+mark(p,d),0);curve[d]=E;
+  }
+  open.forEach(p=>cash+=p.alloc+p.pnl);curve[ND-1]=cash;
+  return {trades:trades.filter(x=>!x.ov),taken,curve,d0};
+}
 function stats(tr){
   const n=tr.length;if(!n)return null;const w=tr.filter(x=>x.ret>0),l=tr.filter(x=>x.ret<=0);
   const gw=w.reduce((a,x)=>a+x.ret,0),gl=-l.reduce((a,x)=>a+x.ret,0);
@@ -487,7 +573,7 @@ function maxDD(c){let pk=-1e9,m=0;for(const v of c){if(v==null)continue;pk=Math.
 
 /* ---------- swing view ---------- */
 let swingSel=store.get('na.sw','all'),swingRows=[];
-function setupLevels(b,st,o){const i=b.n-1,atr=b.atr[i];const entry=st.entry==='stop'?b.h[i]*1.001:b.c[i];const stop=entry-o.stopAtr*atr;return {entry,stop,target:entry+o.targetR*(entry-stop),riskPct:(entry-stop)/entry*100}}
+function setupLevels(b,st,o){if(st.levels)return st.levels(b,b.n-1);const i=b.n-1,atr=b.atr[i];const entry=st.entry==='stop'?b.h[i]*1.001:b.c[i];const stop=entry-o.stopAtr*atr;return {entry,stop,target:entry+o.targetR*(entry-stop),riskPct:(entry-stop)/entry*100}}
 async function swing(){
   const el=$('swList');
   if(!S.every(s=>B[s.t])){el.innerHTML='<li class="empty" role="status" id="swLoad">Loading daily price history…</li>';
@@ -497,7 +583,7 @@ async function swing(){
     for(const st of SETUPS)if(st.test(b,b.n-1))hits.push({s,st,b,lv:setupLevels(b,st,bt)})}
   const cnt=k=>k==='all'?new Set(hits.map(h=>h.s.t)).size:hits.filter(h=>h.st.k===k).length;
   $('swChips').innerHTML=[['all','All setups'],...SETUPS.map(s=>[s.k,s.n])].map(([k,l])=>`<button class="chip" aria-pressed="${k===swingSel}" data-sw="${k}">${esc(l)} <span style="opacity:.6">${cnt(k)}</span></button>`).join('');
-  const st=SET[swingSel];$('swDesc').textContent=st?st.d:'Every stock that triggered one of six swing setups on the latest close. Levels use your backtest settings: stop '+bt.stopAtr+'× ATR below entry, target '+bt.targetR+'R.';
+  const st=SET[swingSel];$('swDesc').textContent=st?st.d+(st.pf==='A'?` Market filter on the ${fd(D.meta.asOf)} close: ${mkOK(D.meta.dates.length-1)?'passed':'not passed, so no new signals'}.`:''):'Every stock that triggered one of six swing setups on the latest close. Levels use your backtest settings: stop '+bt.stopAtr+'× ATR below entry, target '+bt.targetR+'R.';
   const g=new Map();hits.filter(h=>swingSel==='all'||h.st.k===swingSel).forEach(h=>{const x=g.get(h.s.t);x?x.more.push(h.st):g.set(h.s.t,Object.assign(h,{more:[]}))});
   const r=[...g.values()].sort((a,b)=>(b.more.length-a.more.length)||(b.s.score-a.s.score)||(b.s.rv-a.s.rv));
   swingRows=r;
@@ -510,11 +596,16 @@ async function swing(){
 function btForm(){
   $('btSetup').innerHTML=SETUPS.map(s=>`<option value="${s.k}">${esc(s.n)}</option>`).join('');
   const f={btSetup:'setup',btUni:'uni',btStock:'stock',btPeriod:'period',btStop:'stopAtr',btTarget:'targetR',btHold:'hold',btCost:'cost',btMax:'maxPos',btRisk:'risk'};
+  if(!SET[bt.setup])bt.setup=BTDEF.setup;
   for(const[id,k]of Object.entries(f))$(id).value=bt[k];
   $('btStockRow').hidden=bt.uni!=='one';
   $('btSetDesc').textContent=SET[bt.setup].d;
-  $('btForm').oninput=e=>{for(const[id,k]of Object.entries(f)){const v=$(id).value;bt[k]=typeof BTDEF[k]==='number'?(parseFloat(v)||BTDEF[k]):v}
-    store.set('na.bt',bt);$('btStockRow').hidden=bt.uni!=='one';$('btSetDesc').textContent=SET[bt.setup].d};
+  /* a strategy with fixed rules shows its own values and locks those fields (your settings for the others are kept) */
+  const lock=()=>{const fx=SET[bt.setup].fixed||{};for(const[id,k]of Object.entries(f)){if(!(k in BTDEF)||typeof BTDEF[k]!=='number')continue;const x=$(id),on=k in fx;
+    x.disabled=on;x.value=on?(fx[k]??''):bt[k];x.placeholder=on&&fx[k]==null?'Signal low \u2212 0.2 ATR':''}};
+  lock();
+  $('btForm').oninput=e=>{for(const[id,k]of Object.entries(f)){if($(id).disabled)continue;const v=$(id).value;bt[k]=typeof BTDEF[k]==='number'?(parseFloat(v)||BTDEF[k]):v}
+    store.set('na.bt',bt);$('btStockRow').hidden=bt.uni!=='one';$('btSetDesc').textContent=SET[bt.setup].d;lock()};
   $('btForm').onsubmit=e=>{e.preventDefault();runBT()};
   $('btReset').onclick=()=>{bt=Object.assign({},BTDEF);store.set('na.bt',bt);btForm()};
 }
@@ -527,7 +618,7 @@ async function runBT(){
   await loadBars(ts,(a,n)=>{const x=$('btLoad');if(x)x.textContent=`Loading daily price history… ${Math.round(a/n*100)}%`});
   out.innerHTML='<p class="empty" role="status">Running backtest…</p>';
   await new Promise(r=>setTimeout(r,30));
-  const R=backtest(bt,ts);$('btRun').disabled=false;
+  const R=backtest(bt,ts);$('btRun').disabled=false;const sx=SET[bt.setup],eff=Object.assign({},bt,sx.fixed||{});
   const all=stats(R.trades),pf=stats(R.taken),ds=D.meta.dates;
   if(!all){out.innerHTML=`<p class="empty">No trades: ${esc(SET[bt.setup].n)} never triggered in this period.</p>`;return}
   const curve=R.curve.slice(R.d0),cd=ds.slice(R.d0);
@@ -544,7 +635,7 @@ async function runBT(){
   const recent=[...R.taken].sort((a,b)=>b.ed-a.ed).slice(0,40);
   out.innerHTML=`
     <h2>${pct(fin-100)} portfolio return${nret!=null?`, against ${pct(nret)} for the Nifty 50`:''}</h2>
-    <p class="note" style="margin-top:0">${esc(SET[bt.setup].n)} on ${ts.length===1?esc(ts[0]):ts.length+' stocks'}, ${fd(cd[0])} to ${fd(cd[cd.length-1])}. Up to ${bt.maxPos} positions, ${bt.risk}% of equity risked per trade, ${bt.cost}% round-trip costs.</p>
+    <p class="note" style="margin-top:0">${esc(SET[bt.setup].n)} on ${ts.length===1?esc(ts[0]):ts.length+' stocks'}, ${fd(cd[0])} to ${fd(cd[cd.length-1])}. Up to ${eff.maxPos} positions, ${eff.risk}% of equity risked per trade${sx.pf==='A'?`, at most ${A.maxRisk}% combined risk`:''}, ${bt.cost}% round-trip costs.</p>
     <svg class="ch" id="btChart" role="img" aria-label="Equity curve against Nifty 50"></svg>
     <p class="note" style="margin:6px 0 0"><span class="up">━</span> Strategy equity &nbsp; <span style="color:#5b7bd5">━</span> Nifty 50${nf0&&!nfull?`, from ${fd(nf0[0])} when the app's index history starts, drawn from the strategy's level that day`:' (both start at 100)'}</p>
     <div class="stats">${k(pct(cagr),'Yearly return (CAGR)',cls(cagr))}${k(num(maxDD(curve),1)+'%','Worst drawdown','dn')}${k(pf.n,'Trades the portfolio took')}${k(num(pf.win,0)+'%','Win rate')}${k(pfv(pf.pf),'Profit factor')}${k((pf.expR>=0?'+':'')+num(pf.expR,2)+'R','Average result per trade',cls(pf.expR))}${k(pct(pf.avgW),'Average winner','up')}${k(pct(pf.avgL),'Average loser','dn')}</div>
@@ -556,7 +647,7 @@ async function runBT(){
     <div><h2>Worst stocks for this setup</h2><ul class="list">${best.slice(-8).reverse().map(([t,n,s])=>`<li><button class="row" data-t="${esc(t)}"><span class="nm"><b>${esc(t)}</b><small>${n} trade${n>1?'s':''}</small></span><span class="px"><b class="${cls(s)}">${pct(s)}</b></span></button></li>`).join('')}</ul></div></div>`:''}
     <h2>Latest trades</h2>
     <div class="scroll"><table class="tt"><thead><tr><th>Stock</th><th>Entry</th><th>Exit</th><th>Days</th><th>Result</th><th>Why</th></tr></thead><tbody>${recent.map(x=>`<tr><td><b>${esc(x.t)}</b></td><td>${fd(ds[x.ed])}<br><small>₹${fp(x.entry)}</small></td><td>${x.why==='Open'?'Still open':fd(ds[x.xd])}<br><small>₹${fp(x.exit)}</small></td><td>${x.days}</td><td class="${cls(x.ret)}"><b>${pct(x.ret,1)}</b><br><small>${(x.R>=0?'+':'')+num(x.R,2)}R</small></td><td>${esc(x.why)}</td></tr>`).join('')}</tbody></table></div>
-    <p class="note">Signals are read on each day's close and bought at the next session's open (NR7 buys only above the signal high). Stops and targets are checked on daily highs and lows; when both could have hit on the same day the stop is assumed. Past results on adjusted end-of-day data do not include slippage beyond the cost you set, and they don't predict future returns.</p>`;
+    <p class="note">Signals are read on each day's close and bought at the next session's open (NR7 buys only above the signal high). Stops and targets are checked on daily highs and lows; when both could have hit on the same day the stop is assumed. Past results on adjusted end-of-day data do not include slippage beyond the cost you set, and they don't predict future returns.</p>${sx.pf==='A'?`<p class="note">Strategy A: buys only when the price reaches the signal day's high in the next three sessions (at the open if it opens above by at most 0.5 ATR, skipped if more). The equity curve is marked to market at each close. The market filter needs 200 days of index history, so the first possible signal is in mid-2008. Stocks are today's Nifty 500, and old prices are adjusted for later splits, bonuses and dividends, so the \u20b950 price test reads adjusted prices.</p>`:''}`;
   chart2($('btChart'),rows);
   lastBT=R.taken;
 }

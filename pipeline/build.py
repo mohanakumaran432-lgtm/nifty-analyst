@@ -10,8 +10,8 @@ uni=[s['t'] for s in base['stocks']]
 eq=eq[eq.s.isin(uni)].copy()
 # Long history: the user's Yahoo Finance daily file (fully adjusted OHLCV), trimmed to START by the import step.
 YP=f'{D}/yahoo.parquet'
-ya=pd.read_parquet(YP) if os.path.exists(YP) else eq.iloc[:0]
-ya=ya[ya.s.isin(uni)]
+ya_all=pd.read_parquet(YP) if os.path.exists(YP) else eq.iloc[:0]
+ya=ya_all[ya_all.s.isin(uni)]
 yg={t:g.sort_values('d').reset_index(drop=True) for t,g in ya.groupby('s')}
 def merged(t,g):
     """Yahoo history up to its last day, then NSE days after it, scaled to join smoothly."""
@@ -148,6 +148,21 @@ for n,g in ix.groupby('s'):
 # Nifty 50: prepend old 5Y history
 o=[x for x in base['old'].get('^NSEI',[]) if x[0]<idx['Nifty 50'][0][0]]
 idx['Nifty 50']=[[a,b,None,None] for a,b in o]+idx['Nifty 50']
+# Strategy A market filter: daily Nifty 50 and Nifty 500 closes with their 200-session averages,
+# aligned to `dates` from the index's first session. Yahoo history (^NSEI, ^CRSLDX) up to its last day,
+# NSE index closes after it. A date the index lacks repeats the prior value, never a later one.
+mk={}
+for name,yt in (('Nifty 50','^NSEI'),('Nifty 500','^CRSLDX')):
+    y=ya_all[ya_all.s==yt][['d','c']]; n=ix[ix.s==name][['d','c']]
+    if len(y): n=n[n.d>y.d.max()]
+    c=pd.concat([y,n]).dropna().drop_duplicates('d').sort_values('d').set_index('d').c
+    c=c[c.index.weekday<5]
+    if not len(c): continue
+    al=pd.DataFrame({'c':c,'a':c.rolling(200).mean()}).reindex(pd.DatetimeIndex(dates)).ffill()
+    ok=al.c.notna().values
+    if not ok.any(): continue
+    i0=int(ok.argmax())
+    mk[name]=dict(s=i0,c=[r(x) for x in al.c.values[i0:]],a=[r(x) for x in al.a.values[i0:]])
 def sk(t): c=t[0].upper(); return c if c.isalnum() else '_'
 for sub in('h','b'): shutil.rmtree(f'{OUT}/{sub}',ignore_errors=True); os.makedirs(f'{OUT}/{sub}')
 sh={}
@@ -159,5 +174,5 @@ asof=str(pd.Timestamp(dates[-1]).date())
 meta=dict(asOf=asof,count=len(stocks),shards=sorted(sh),dates=[str(pd.Timestamp(d).date()) for d in dates],
   source='NSE daily bhavcopy (official end-of-day prices, adjusted for splits and bonuses); fundamentals from Yahoo Finance',
   built=pd.Timestamp.now('UTC').strftime('%Y-%m-%dT%H:%MZ'))
-json.dump(dict(meta=meta,stocks=stocks,idx=idx),open(f'{OUT}/data.json','w'),separators=(',',':'),allow_nan=False)
+json.dump(dict(meta=meta,stocks=stocks,idx=idx,mk=mk),open(f'{OUT}/data.json','w'),separators=(',',':'),allow_nan=False)
 print('built',asof,len(stocks),'stocks',len(dates),'days')
