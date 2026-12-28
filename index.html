@@ -209,16 +209,18 @@ table.tt small{color:var(--mut)}
     <form class="bt" id="btForm" autocomplete="off">
       <label>Strategy<select id="btSetup"></select></label>
       <p class="note" id="btSetDesc" style="margin:-4px 0 0"></p>
+      <p class="note" id="btTfNote" style="margin:-4px 0 0" hidden></p>
       <div class="two">
+        <label>Candles<select id="btTf"><option value="d">Daily</option><option value="60">1 hour</option><option value="15">15 minutes</option></select></label>
         <label>Stocks<select id="btUni"><option value="all">All Nifty 500</option><option value="watch">My watchlist</option><option value="one">One stock</option></select></label>
-        <label>Period<select id="btPeriod"><option value="all">All history (since 1996)</option><option value="20">Last 20 years</option><option value="10">Last 10 years</option><option value="5">Last 5 years</option><option value="3">Last 3 years</option><option value="2">Last 2 years</option><option value="1">Last 1 year</option></select></label>
+        <label id="btPeriodRow">Period<select id="btPeriod"><option value="all">All history (since 1996)</option><option value="20">Last 20 years</option><option value="10">Last 10 years</option><option value="5">Last 5 years</option><option value="3">Last 3 years</option><option value="2">Last 2 years</option><option value="1">Last 1 year</option></select></label>
       </div>
       <label id="btStockRow" hidden>Symbol<input id="btStock" list="symList" placeholder="RELIANCE" autocapitalize="characters" spellcheck="false"></label>
       <datalist id="symList"></datalist>
       <div class="two">
         <label>Stop, × ATR below entry<input id="btStop" type="number" inputmode="decimal" step="0.1" min="0.3" max="6"></label>
         <label>Target, in R (risk multiples)<input id="btTarget" type="number" inputmode="decimal" step="0.5" min="0.5" max="10"></label>
-        <label>Max days held<input id="btHold" type="number" inputmode="numeric" step="1" min="1" max="60"></label>
+        <label><span id="btHoldL">Max days held</span><input id="btHold" type="number" inputmode="numeric" step="1" min="1" max="60"></label>
         <label>Round-trip cost %<input id="btCost" type="number" inputmode="decimal" step="0.05" min="0" max="2"></label>
         <label>Max open positions<input id="btMax" type="number" inputmode="numeric" step="1" min="1" max="30"></label>
         <label>Risk per trade, % of equity<input id="btRisk" type="number" inputmode="decimal" step="0.25" min="0.25" max="5"></label>
@@ -320,7 +322,7 @@ function chart(svg,rows,opt={}){
   const ro=new ResizeObserver(draw);ro.observe(svg);svg._ro=ro;
 }
 const MO=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-function fd(s){const[y,m,d]=s.split('-');return `${+d} ${MO[m-1]} ${y.slice(2)}`}
+function fd(s){const[dt,tm]=String(s).split(' ');const[y,m,d]=dt.split('-');return `${+d} ${MO[m-1]} ${y.slice(2)}${tm?' '+tm:''}`}
 function spark(svg,rows){
   const draw=()=>{const W=svg.clientWidth||300,Hh=svg.clientHeight||70;const v=rows.map(r=>r[1]);const lo=Math.min(...v),hi=Math.max(...v);
     const d=v.map((p,i)=>(i?'L':'M')+(i/(v.length-1)*W).toFixed(1)+' '+(4+(hi-p)/(hi-lo||1)*(Hh-8)).toFixed(1)).join('');
@@ -397,6 +399,24 @@ let listRows=[];
 /* ---------- daily bars (for swing setups and backtests) ---------- */
 const B={},BSH={};
 function loadBarShard(k){return BSH[k]||(BSH[k]=fetch('b/'+k+'.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{for(const t in d)B[t]=prep(d[t])}).catch(()=>{delete BSH[k]}))}
+/* ---------- intraday candles (1 hour, 15 minutes) from the daily update's Yahoo download ---------- */
+const IB={60:{},15:{}},ISH={};let IM=null;
+async function loadIntra(tf,ts,onp){
+  if(!IM)IM=await fetch('i/meta.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{}).catch(()=>({}));
+  const m=IM[tf];if(!m)return false;
+  const ks=[...new Set(ts.map(sk))].filter(k=>m.shards.includes(k));let done=0;onp&&onp(0,ks.length);
+  await Promise.all(ks.map(k=>(ISH[tf+k]||(ISH[tf+k]=fetch(`i/${tf}/${k}.json`,{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{for(const t in d)IB[tf][t]=d[t]}).catch(()=>{delete ISH[tf+k]}))).then(()=>{done++;onp&&onp(done,ks.length)})));
+  return true;
+}
+const istr=m=>new Date((m+330)*6e4).toISOString().slice(0,16).replace('T',' '); /* minutes since 1970 UTC -> India time */
+/* one shared candle clock for the chosen stocks, so the portfolio can step through them together */
+function intraSet(tf,ts){
+  const per={},mins=new Set();
+  for(const t of ts){const r=IB[tf][t];if(!r)continue;let m=0;per[t]=r.m.map((d,k)=>m=k?m+d:d);per[t].forEach(x=>mins.add(x))}
+  const g=[...mins].sort((a,b)=>a-b),gi=new Map(g.map((x,k)=>[x,k])),bars={};
+  for(const t in per){const r=IB[tf][t];bars[t]=prep({o:r.o,h:r.h,l:r.l,c:r.c,v:r.v,i:per[t].map(x=>gi.get(x))})}
+  return {grid:g.map(istr),bars};
+}
 function loadBars(ts,onp){
   const ks=[...new Set(ts.map(sk))].filter(k=>(D.meta.shards||[]).includes(k));let done=0;
   onp&&onp(0,ks.length);
@@ -490,7 +510,7 @@ const SETUPS=[
    test:testA,entry:'stop',run:runA,levels:levelsA,fixed:{stopAtr:null,targetR:A.R,hold:A.hold,maxPos:A.maxPos,risk:A.risk},pf:'A'}
 ];
 const SET=Object.fromEntries(SETUPS.map(s=>[s.k,s]));
-const BTDEF={setup:'pullback',uni:'all',stock:'',period:'all',stopAtr:1.5,targetR:2,hold:10,cost:0.2,maxPos:5,risk:1};
+const BTDEF={tf:'d',setup:'pullback',uni:'all',stock:'',period:'all',stopAtr:1.5,targetR:2,hold:10,cost:0.2,maxPos:5,risk:1};
 let bt=Object.assign({},BTDEF,store.get('na.bt',{}));
 
 /* run one setup over one stock's bars; returns trades */
@@ -526,11 +546,12 @@ function runStock(t,b,o,i0){
 function periodStart(p){const ds=D.meta.dates;if(p==='all')return Math.max(200,ds.findIndex(d=>d>='1996-06-01'));const y=+p;const last=new Date(ds[ds.length-1]);last.setFullYear(last.getFullYear()-y);const s=last.toISOString().slice(0,10);return Math.max(0,ds.findIndex(d=>d>=s))}
 /* first date both index 200-day averages exist (Strategy A cannot signal before it) */
 function mkStart(){const m=D.mk||{};let d=0;for(const k of['Nifty 50','Nifty 500']){const x=m[k];if(!x)return D.meta.dates.length;const j=x.a.findIndex(v=>v!=null);if(j<0)return D.meta.dates.length;d=Math.max(d,x.s+j)}return d}
-function backtest(o,ts){
-  const d0=SET[o.setup].pf==='A'?Math.max(periodStart(o.period),mkStart()):periodStart(o.period);let trades=[];
-  for(const t of ts){const b=B[t];if(!b)continue;const i0=b.i.findIndex(x=>x>=d0);if(i0<0)continue;trades=trades.concat(runStock(t,b,o,i0))}
+function backtest(o,ts,X){
+  const BB=X?X.bars:B;
+  const d0=X?0:SET[o.setup].pf==='A'?Math.max(periodStart(o.period),mkStart()):periodStart(o.period);let trades=[];
+  for(const t of ts){const b=BB[t];if(!b)continue;const i0=b.i.findIndex(x=>x>=d0);if(i0<0)continue;trades=trades.concat(runStock(t,b,o,i0))}
   trades.sort((a,b)=>a.ed-b.ed||b.rv-a.rv);
-  const ND=D.meta.dates.length;
+  const ND=X?X.grid.length:D.meta.dates.length;
   if(SET[o.setup].pf==='A')return portfolioA(trades,d0,ND);
   /* portfolio: start 100, risk o.risk% of equity per trade, at most o.maxPos open, each position at most equity/maxPos */let eq=100,open=[],taken=[];const curve=new Array(ND).fill(null);let ti=0;
   for(let d=d0;d<ND;d++){
@@ -595,17 +616,20 @@ async function swing(){
 /* ---------- backtest view ---------- */
 function btForm(){
   $('btSetup').innerHTML=SETUPS.map(s=>`<option value="${s.k}">${esc(s.n)}</option>`).join('');
-  const f={btSetup:'setup',btUni:'uni',btStock:'stock',btPeriod:'period',btStop:'stopAtr',btTarget:'targetR',btHold:'hold',btCost:'cost',btMax:'maxPos',btRisk:'risk'};
+  const f={btTf:'tf',btSetup:'setup',btUni:'uni',btStock:'stock',btPeriod:'period',btStop:'stopAtr',btTarget:'targetR',btHold:'hold',btCost:'cost',btMax:'maxPos',btRisk:'risk'};
   if(!SET[bt.setup])bt.setup=BTDEF.setup;
   for(const[id,k]of Object.entries(f))$(id).value=bt[k];
   $('btStockRow').hidden=bt.uni!=='one';
+  const tfUI=()=>{const intra=(bt.tf||'d')!=='d';$('btPeriodRow').hidden=intra;$('btHoldL').textContent=intra?'Max candles held':'Max days held';
+    $('btTfNote').hidden=!intra;if(intra)$('btTfNote').textContent=`Intraday tests use every ${bt.tf==='60'?'1-hour candle (about 2 years)':'15-minute candle (60 days at the start, growing each day)'} the app has, on one stock or your watchlist (up to 40 stocks).`};
+  tfUI();
   $('btSetDesc').textContent=SET[bt.setup].d;
   /* a strategy with fixed rules shows its own values and locks those fields (your settings for the others are kept) */
   const lock=()=>{const fx=SET[bt.setup].fixed||{};for(const[id,k]of Object.entries(f)){if(!(k in BTDEF)||typeof BTDEF[k]!=='number')continue;const x=$(id),on=k in fx;
     x.disabled=on;x.value=on?(fx[k]??''):bt[k];x.placeholder=on&&fx[k]==null?'Signal low \u2212 0.2 ATR':''}};
   lock();
   $('btForm').oninput=e=>{for(const[id,k]of Object.entries(f)){if($(id).disabled)continue;const v=$(id).value;bt[k]=typeof BTDEF[k]==='number'?(parseFloat(v)||BTDEF[k]):v}
-    store.set('na.bt',bt);$('btStockRow').hidden=bt.uni!=='one';$('btSetDesc').textContent=SET[bt.setup].d;lock()};
+    store.set('na.bt',bt);$('btStockRow').hidden=bt.uni!=='one';tfUI();$('btSetDesc').textContent=SET[bt.setup].d;lock()};
   $('btForm').onsubmit=e=>{e.preventDefault();runBT()};
   $('btReset').onclick=()=>{bt=Object.assign({},BTDEF);store.set('na.bt',bt);btForm()};
 }
@@ -614,18 +638,27 @@ async function runBT(){
   if(bt.uni==='one'){const t=bt.stock.trim().toUpperCase();if(!S.some(s=>s.t===t)){out.innerHTML='<p class="empty">Pick a stock symbol from the list, for example RELIANCE.</p>';return}ts=[t]}
   else if(bt.uni==='watch'){ts=[...watch];if(!ts.length){out.innerHTML='<p class="empty">Your watchlist is empty. Star some stocks first, or test all 500.</p>';return}}
   else ts=S.map(s=>s.t);
-  $('btRun').disabled=true;out.innerHTML='<p class="empty" role="status" id="btLoad">Loading daily price history…</p>';
-  await loadBars(ts,(a,n)=>{const x=$('btLoad');if(x)x.textContent=`Loading daily price history… ${Math.round(a/n*100)}%`});
+  const tf=bt.tf||'d',intra=tf!=='d',TFN={60:'1-hour',15:'15-minute'}[tf];let X=null;
+  if(intra){
+    if(SET[bt.setup].pf==='A'){out.innerHTML='<p class="empty">Strategy A needs daily index data, so it runs on daily candles only.</p>';return}
+    if(bt.uni==='all'){out.innerHTML=`<p class="empty">${TFN} tests run on one stock or your watchlist: all 500 would be too much data for a phone. Pick One stock or My watchlist above.</p>`;return}
+    if(ts.length>40){out.innerHTML='<p class="empty">Intraday tests take up to 40 stocks. Trim your watchlist or test one stock.</p>';return}
+  }
+  $('btRun').disabled=true;out.innerHTML=`<p class="empty" role="status" id="btLoad">Loading ${intra?TFN+' candles':'daily price history'}…</p>`;
+  const prog=(a,n)=>{const x=$('btLoad');if(x)x.textContent=`Loading ${intra?TFN+' candles':'daily price history'}… ${n?Math.round(a/n*100):0}%`};
+  if(intra){const ok=await loadIntra(tf,ts,prog);X=ok?intraSet(tf,ts):null;
+    if(!X||!Object.keys(X.bars).length){$('btRun').disabled=false;out.innerHTML=`<p class="empty">No ${TFN} candles are available for ${ts.length===1?esc(ts[0]):'these stocks'} yet. They arrive with the daily update.</p>`;return}}
+  else await loadBars(ts,prog);
   out.innerHTML='<p class="empty" role="status">Running backtest…</p>';
   await new Promise(r=>setTimeout(r,30));
-  const R=backtest(bt,ts);$('btRun').disabled=false;const sx=SET[bt.setup],eff=Object.assign({},bt,sx.fixed||{});
-  const all=stats(R.trades),pf=stats(R.taken),ds=D.meta.dates;
+  const R=backtest(bt,ts,X);$('btRun').disabled=false;const sx=SET[bt.setup],eff=Object.assign({},bt,sx.fixed||{});
+  const all=stats(R.trades),pf=stats(R.taken),ds=X?X.grid:D.meta.dates,unit=intra?'candles':'sessions';
   if(!all){out.innerHTML=`<p class="empty">No trades: ${esc(SET[bt.setup].n)} never triggered in this period.</p>`;return}
   const curve=R.curve.slice(R.d0),cd=ds.slice(R.d0);
-  const nf=D.idx['Nifty 50'],nmap=new Map(nf.map(r=>[r[0],r[1]]));const n0=nmap.get(cd.find(d=>nmap.has(d)));
+  const nf=intra?[]:D.idx['Nifty 50'],nmap=new Map(nf.map(r=>[r[0],r[1]]));const n0=nmap.get(cd.find(d=>nmap.has(d)));
   const nfi=cd.findIndex(d=>nmap.has(d)),base0=nfi>0?(curve.slice(0,nfi+1).filter(v=>v!=null).pop()??100):100;
   const rows=cd.map((d,i)=>[d,curve[i],nmap.has(d)?nmap.get(d)/n0*base0:null,null]).filter(r=>r[1]!=null);
-  const fin=rows[rows.length-1][1],yrs=(new Date(cd[cd.length-1])-new Date(cd[0]))/3.15576e10,cagr=(Math.pow(fin/100,1/yrs)-1)*100;
+  const fin=rows[rows.length-1][1],yrs=(new Date(cd[cd.length-1].replace(' ','T'))-new Date(cd[0].replace(' ','T')))/3.15576e10,cagr=(Math.pow(fin/100,1/yrs)-1)*100;
   const nl=[...rows].reverse().find(r=>r[2]!=null),nf0=rows.find(r=>r[2]!=null),nfull=nf0&&nf0[0]<=rows[0][0],nret=nl&&nfull?nl[2]-100:null;
   const k=(v,l,c='')=>`<div class="stat"><div class="v ${c}">${v}</div><div class="k">${l}</div></div>`;
   const pfv=x=>x===Infinity?'∞':num(x,2);
@@ -637,17 +670,17 @@ async function runBT(){
     <h2>${pct(fin-100)} portfolio return${nret!=null?`, against ${pct(nret)} for the Nifty 50`:''}</h2>
     <p class="note" style="margin-top:0">${esc(SET[bt.setup].n)} on ${ts.length===1?esc(ts[0]):ts.length+' stocks'}, ${fd(cd[0])} to ${fd(cd[cd.length-1])}. Up to ${eff.maxPos} positions, ${eff.risk}% of equity risked per trade${sx.pf==='A'?`, at most ${A.maxRisk}% combined risk`:''}, ${bt.cost}% round-trip costs.</p>
     <svg class="ch" id="btChart" role="img" aria-label="Equity curve against Nifty 50"></svg>
-    <p class="note" style="margin:6px 0 0"><span class="up">━</span> Strategy equity &nbsp; <span style="color:#5b7bd5">━</span> Nifty 50${nf0&&!nfull?`, from ${fd(nf0[0])} when the app's index history starts, drawn from the strategy's level that day`:' (both start at 100)'}</p>
-    <div class="stats">${k(pct(cagr),'Yearly return (CAGR)',cls(cagr))}${k(num(maxDD(curve),1)+'%','Worst drawdown','dn')}${k(pf.n,'Trades the portfolio took')}${k(num(pf.win,0)+'%','Win rate')}${k(pfv(pf.pf),'Profit factor')}${k((pf.expR>=0?'+':'')+num(pf.expR,2)+'R','Average result per trade',cls(pf.expR))}${k(pct(pf.avgW),'Average winner','up')}${k(pct(pf.avgL),'Average loser','dn')}</div>
+    <p class="note" style="margin:6px 0 0"><span class="up">━</span> Strategy equity${intra?' (starts at 100). There is no Nifty 50 line on intraday tests.':`&nbsp; <span style="color:#5b7bd5">━</span> Nifty 50`}${intra?'':nf0&&!nfull?`, from ${fd(nf0[0])} when the app's index history starts, drawn from the strategy's level that day`:' (both start at 100)'}</p>
+    <div class="stats">${yrs>=1?k(pct(cagr),'Yearly return (CAGR)',cls(cagr)):k(pct(fin-100),'Return over the test',cls(fin-100))}${k(num(maxDD(curve),1)+'%','Worst drawdown','dn')}${k(pf.n,'Trades the portfolio took')}${k(num(pf.win,0)+'%','Win rate')}${k(pfv(pf.pf),'Profit factor')}${k((pf.expR>=0?'+':'')+num(pf.expR,2)+'R','Average result per trade',cls(pf.expR))}${k(pct(pf.avgW),'Average winner','up')}${k(pct(pf.avgL),'Average loser','dn')}</div>
     <h2>Every signal, if you could take them all</h2>
-    <p class="note" style="margin-top:0">${all.n} signals across ${Object.keys(byS).length} stocks. Win rate ${num(all.win,0)}%, average ${pct(all.avg,2)} per trade (${(all.expR>=0?'+':'')+num(all.expR,2)}R), held ${num(all.days,1)} sessions on average, profit factor ${pfv(all.pf)}.</p>
+    <p class="note" style="margin-top:0">${all.n} signals across ${Object.keys(byS).length} stocks. Win rate ${num(all.win,0)}%, average ${pct(all.avg,2)} per trade (${(all.expR>=0?'+':'')+num(all.expR,2)}R), held ${num(all.days,1)} ${unit} on average, profit factor ${pfv(all.pf)}.</p>
     <div class="bars">${Object.entries(why).sort((a,b)=>b[1]-a[1]).map(([w,c])=>`<div class="bar" style="grid-template-columns:7.5em minmax(0,1fr) 3em"><span>${esc(w)}</span><span class="tr"><i style="left:0;width:${c/pf.n*100}%;background:${/Target/.test(w)?'var(--g)':/Stop/.test(w)?'var(--r)':'var(--mut)'}"></i></span><span>${c}</span></div>`).join('')}</div>
     <p class="note">How the portfolio's trades ended.</p>
     ${ts.length>1?`<div class="cols"><div><h2>Best stocks for this setup</h2><ul class="list">${best.slice(0,8).map(([t,n,s])=>`<li><button class="row" data-t="${esc(t)}"><span class="nm"><b>${esc(t)}</b><small>${n} trade${n>1?'s':''}</small></span><span class="px"><b class="${cls(s)}">${pct(s)}</b></span></button></li>`).join('')}</ul></div>
     <div><h2>Worst stocks for this setup</h2><ul class="list">${best.slice(-8).reverse().map(([t,n,s])=>`<li><button class="row" data-t="${esc(t)}"><span class="nm"><b>${esc(t)}</b><small>${n} trade${n>1?'s':''}</small></span><span class="px"><b class="${cls(s)}">${pct(s)}</b></span></button></li>`).join('')}</ul></div></div>`:''}
     <h2>Latest trades</h2>
-    <div class="scroll"><table class="tt"><thead><tr><th>Stock</th><th>Entry</th><th>Exit</th><th>Days</th><th>Result</th><th>Why</th></tr></thead><tbody>${recent.map(x=>`<tr><td><b>${esc(x.t)}</b></td><td>${fd(ds[x.ed])}<br><small>₹${fp(x.entry)}</small></td><td>${x.why==='Open'?'Still open':fd(ds[x.xd])}<br><small>₹${fp(x.exit)}</small></td><td>${x.days}</td><td class="${cls(x.ret)}"><b>${pct(x.ret,1)}</b><br><small>${(x.R>=0?'+':'')+num(x.R,2)}R</small></td><td>${esc(x.why)}</td></tr>`).join('')}</tbody></table></div>
-    <p class="note">Signals are read on each day's close and bought at the next session's open (NR7 buys only above the signal high). Stops and targets are checked on daily highs and lows; when both could have hit on the same day the stop is assumed. Past results on adjusted end-of-day data do not include slippage beyond the cost you set, and they don't predict future returns.</p>${sx.pf==='A'?`<p class="note">Strategy A: buys only when the price reaches the signal day's high in the next three sessions (at the open if it opens above by at most 0.5 ATR, skipped if more). The equity curve is marked to market at each close. The market filter needs 200 days of index history, so the first possible signal is in mid-2008. Stocks are today's Nifty 500, and old prices are adjusted for later splits, bonuses and dividends, so the \u20b950 price test reads adjusted prices.</p>`:''}`;
+    <div class="scroll"><table class="tt"><thead><tr><th>Stock</th><th>Entry</th><th>Exit</th><th>${intra?'Candles':'Days'}</th><th>Result</th><th>Why</th></tr></thead><tbody>${recent.map(x=>`<tr><td><b>${esc(x.t)}</b></td><td>${fd(ds[x.ed])}<br><small>₹${fp(x.entry)}</small></td><td>${x.why==='Open'?'Still open':fd(ds[x.xd])}<br><small>₹${fp(x.exit)}</small></td><td>${x.days}</td><td class="${cls(x.ret)}"><b>${pct(x.ret,1)}</b><br><small>${(x.R>=0?'+':'')+num(x.R,2)}R</small></td><td>${esc(x.why)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="note">${intra?`On ${TFN} candles every rule counts candles instead of days: a "20-day" breakout is a 20-candle breakout, the "200-day" average is 200 candles. Signals are read on each candle's close and bought at the next candle's open. Candles come from Yahoo Finance (unofficial) and can have gaps.</p><p class="note">`:''}Signals are read on each day's close and bought at the next session's open (NR7 buys only above the signal high). Stops and targets are checked on daily highs and lows; when both could have hit on the same day the stop is assumed. Past results on adjusted end-of-day data do not include slippage beyond the cost you set, and they don't predict future returns.</p>${sx.pf==='A'?`<p class="note">Strategy A: buys only when the price reaches the signal day's high in the next three sessions (at the open if it opens above by at most 0.5 ATR, skipped if more). The equity curve is marked to market at each close. The market filter needs 200 days of index history, so the first possible signal is in mid-2008. Stocks are today's Nifty 500, and old prices are adjusted for later splits, bonuses and dividends, so the \u20b950 price test reads adjusted prices.</p>`:''}`;
   chart2($('btChart'),rows);
   lastBT=R.taken;
 }
