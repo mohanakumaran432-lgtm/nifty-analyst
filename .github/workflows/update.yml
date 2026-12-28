@@ -48,11 +48,20 @@ jobs:
           gh release view data >/dev/null 2>&1 || gh release create data --title "Price history store" --notes "NSE daily prices used by the daily update. Managed by the workflow."
           gh release upload data pipeline/eq.parquet pipeline/idx.parquet --clobber
 
+      # Intraday candles (Yahoo, unofficial): failures here never block the daily update.
+      - name: Fetch intraday candles
+        continue-on-error: true
+        run: |
+          gh release download data -D pipeline --clobber -p 'i60.parquet' -p 'i15.parquet' -p 'isplits.json' || true
+          python pipeline/intraday.py fetch
+          for f in pipeline/i60.parquet pipeline/i15.parquet pipeline/isplits.json; do [ -f "$f" ] && gh release upload data "$f" --clobber; done
+
       - name: Build site
         run: |
           mkdir -p site
           cp index.html site/
           python pipeline/build.py site
+          python pipeline/intraday.py build site || echo "intraday build skipped"
           python -c "import json;print(json.load(open('site/data.json'))['meta']['asOf'])" > data-asof.txt
           echo "Data as of $(cat data-asof.txt)" >> "$GITHUB_STEP_SUMMARY"
 
