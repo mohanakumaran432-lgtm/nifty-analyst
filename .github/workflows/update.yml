@@ -51,9 +51,10 @@ jobs:
       # Intraday candles (Yahoo, unofficial): failures here never block the daily update.
       - name: Fetch intraday candles
         continue-on-error: true
+        timeout-minutes: 30
         run: |
           gh release download data -D pipeline --clobber -p 'i60.parquet' -p 'i15.parquet' -p 'isplits.json' || true
-          python pipeline/intraday.py fetch
+          python -u pipeline/intraday.py fetch
           for f in pipeline/i60.parquet pipeline/i15.parquet pipeline/isplits.json; do [ -f "$f" ] && gh release upload data "$f" --clobber; done
 
       - name: Build site

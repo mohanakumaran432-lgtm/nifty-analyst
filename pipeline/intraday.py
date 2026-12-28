@@ -21,35 +21,66 @@ def universe():
     return [s['t'] for s in json.load(open(f'{D}/base.json'))['stocks']]
 
 
+CODES = {}
+CRUMB = {'v': None}
+DEADLINE = time.time() + 20 * 60          # never let the intraday step hold up the daily update for long
+
+
+def crumb():
+    """Yahoo wants a cookie plus a matching 'crumb' from some networks; get one the way browsers do."""
+    try:
+        S.get('https://fc.yahoo.com', timeout=20, allow_redirects=True)
+        r = S.get('https://query1.finance.yahoo.com/v1/test/getcrumb', timeout=20)
+        if r.ok and r.text and '<' not in r.text:
+            CRUMB['v'] = r.text.strip()
+    except Exception as e:
+        print('crumb failed', e, flush=True)
+    print('crumb', 'ok' if CRUMB['v'] else 'none', flush=True)
+
+
 def get(t, interval, rng):
     url = f'https://query1.finance.yahoo.com/v8/finance/chart/{t}.NS'
-    for a in range(5):
+    for a in range(4):
+        if time.time() > DEADLINE:
+            CODES['deadline'] = CODES.get('deadline', 0) + 1; return None
         try:
-            r = S.get(url, params=dict(interval=interval, range=rng, events='splits', includePrePost='false'), timeout=30)
-            if r.status_code == 404:
-                return None
+            prm = dict(interval=interval, range=rng, events='splits', includePrePost='false')
+            if CRUMB['v']:
+                prm['crumb'] = CRUMB['v']
+            r = S.get(url, params=prm, timeout=30)
+            CODES[r.status_code] = CODES.get(r.status_code, 0) + 1
             if r.status_code == 429 or r.status_code >= 500:
                 time.sleep(3 * (a + 1) + random.random() * 2); continue
-            r.raise_for_status()
+            if r.status_code != 200:
+                return None                     # 401/403/404: retrying won't help
             res = (r.json().get('chart') or {}).get('result') or []
             if not res:
                 return None
             x = res[0]; ts = x.get('timestamp') or []
-            q = (x.get('indicators') or {}).get('quote') or [{}]
-            q = q[0]
+            q = ((x.get('indicators') or {}).get('quote') or [{}])[0]
             df = pd.DataFrame(dict(t=ts, o=q.get('open'), h=q.get('high'), l=q.get('low'), c=q.get('close'), v=q.get('volume')))
             df = df.dropna(subset=['o', 'h', 'l', 'c'])
             df['s'] = t
             spl = [(int(e['date']), float(e['numerator']) / float(e['denominator']))
                    for e in ((x.get('events') or {}).get('splits') or {}).values() if e.get('denominator')]
             return df, spl
-        except Exception:
+        except Exception as e:
+            CODES[type(e).__name__] = CODES.get(type(e).__name__, 0) + 1
             time.sleep(2 * (a + 1))
     return None
 
 
 def fetch():
     uni = universe()
+    crumb()
+    probe = get('RELIANCE', '60m', '5d')
+    print('probe', 'ok' if probe else 'failed', CODES, flush=True)
+    if probe is None:
+        CRUMB['v'] = None; CODES.clear()
+        probe = get('RELIANCE', '60m', '5d')
+        print('probe without crumb', 'ok' if probe else 'failed', CODES, flush=True)
+        if probe is None:
+            print('Yahoo is not answering from here; skipping intraday this run'); return
     splits = json.load(open(f'{D}/isplits.json')) if os.path.exists(f'{D}/isplits.json') else {}
     for k, (interval, full) in TF.items():
         p = f'{D}/i{k}.parquet'
@@ -58,7 +89,9 @@ def fetch():
         jobs = [(t, '1mo' if t in have else full) for t in uni]
         out, bad = [], 0
         with cf.ThreadPoolExecutor(4) as ex:
-            for (t, _), res in zip(jobs, ex.map(lambda j: get(j[0], interval, j[1]), jobs)):
+            for n, ((t, _), res) in enumerate(zip(jobs, ex.map(lambda j: get(j[0], interval, j[1]), jobs))):
+                if n % 100 == 99:
+                    print(f'{interval}: {n + 1}/{len(jobs)} stocks, responses {CODES}', flush=True)
                 if res is None:
                     bad += 1; continue
                 df, spl = res
