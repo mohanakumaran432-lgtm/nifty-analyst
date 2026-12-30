@@ -1,0 +1,49 @@
+name: Kite intraday download
+
+# Run from the Actions tab after logging in to Kite: paste the request_token that the login page shows.
+on:
+  workflow_dispatch:
+    inputs:
+      request_token:
+        description: 'request_token from the Kite login page (works once, for a few minutes)'
+        required: true
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: kite
+  cancel-in-progress: false
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install pandas pyarrow requests
+
+      - name: Load stored candles
+        run: gh release download data -D pipeline --clobber -p 'i60.parquet' -p 'i15.parquet' || echo "first download"
+
+      - name: Download from Kite
+        env:
+          KITE_API_KEY: ${{ secrets.KITE_API_KEY }}
+          KITE_API_SECRET: ${{ secrets.KITE_API_SECRET }}
+          REQUEST_TOKEN: ${{ inputs.request_token }}
+        run: python -u pipeline/kite.py "$REQUEST_TOKEN" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save candles
+        if: always()
+        run: for f in pipeline/i60.parquet pipeline/i15.parquet; do [ -f "$f" ] && gh release upload data "$f" --clobber; done; true
+
+      - name: Rebuild the site
+        run: gh workflow run update.yml --ref main

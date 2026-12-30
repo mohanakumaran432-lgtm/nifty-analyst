@@ -1,4 +1,7 @@
-"""Intraday candles from Yahoo Finance's chart API (unofficial, free, no account).
+"""Intraday candles. Builds the app's files from i60/i15.parquet (filled by pipeline/kite.py).
+The Yahoo fetch below is kept for reference: Yahoo refuses GitHub's servers, so the workflow does not run it.
+
+Yahoo Finance chart API (unofficial, free, no account):
 
   python pipeline/intraday.py fetch          # add new 1-hour and 15-minute candles to i60/i15.parquet
   python pipeline/intraday.py build OUT_DIR  # write OUT_DIR/i/60/<letter>.json and OUT_DIR/i/15/<letter>.json
@@ -124,6 +127,7 @@ def sk(t):
 
 
 def build(out):
+    """One file per stock and candle size: OUT/i/60/RELIANCE.json, OUT/i/15/RELIANCE.json."""
     splits = json.load(open(f'{D}/isplits.json')) if os.path.exists(f'{D}/isplits.json') else {}
     meta = {}
     for k in TF:
@@ -132,24 +136,30 @@ def build(out):
             continue
         df = pd.read_parquet(p)
         os.makedirs(f'{out}/i/{k}', exist_ok=True)
-        sh = {}
+        names = []
         for t, g in df.groupby('s'):
-            g = g.sort_values('t')
+            g = g.sort_values('t').reset_index(drop=True)
             f = pd.Series(1.0, index=g.index)
             for d, r in splits.get(t, []):          # 2-for-1 split: earlier prices / 2, volume * 2
                 f[g.t < d] /= r
+            # an opening gap beyond -30% / +45% is an unadjusted split, bonus or demerger: back-adjust it
+            o, c = g.o * f, g.c * f
+            gap = (o / c.shift(1)).fillna(1.0)
+            ev = gap.where((gap < 0.7) | (gap > 1.45), 1.0)
+            f = f * ev[::-1].cumprod()[::-1].shift(-1).fillna(1.0)
             ts = g.t.to_numpy() // 60               # minutes since 1970 UTC
-            sh.setdefault(sk(t), {})[t] = dict(
+            json.dump(dict(
                 m=[int(ts[0])] + [int(b - a) for a, b in zip(ts[:-1], ts[1:])],   # first minute, then gaps
                 o=[rp(x) for x in g.o * f], h=[rp(x) for x in g.h * f], l=[rp(x) for x in g.l * f],
-                c=[rp(x) for x in g.c * f], v=[int(x) for x in g.v / f])
-        for s, d in sh.items():
-            json.dump(d, open(f'{out}/i/{k}/{s}.json', 'w'), separators=(',', ':'))
-        meta[k] = dict(shards=sorted(sh), stocks=int(df.s.nunique()),
+                c=[rp(x) for x in g.c * f], v=[int(x) for x in g.v / f]),
+                open(f'{out}/i/{k}/{t}.json', 'w'), separators=(',', ':'))
+            names.append(t)
+        meta[k] = dict(stocks=names,
                        start=str(pd.to_datetime(df.t.min(), unit='s').date()),
                        end=str(pd.to_datetime(df.t.max(), unit='s').date()))
-    json.dump(meta, open(f'{out}/i/meta.json', 'w') if meta else open(os.devnull, 'w'))
-    print('intraday built', meta)
+    if meta:
+        json.dump(meta, open(f'{out}/i/meta.json', 'w'))
+    print('intraday built', {k: (len(v['stocks']), v['start'], v['end']) for k, v in meta.items()})
 
 
 if __name__ == '__main__':

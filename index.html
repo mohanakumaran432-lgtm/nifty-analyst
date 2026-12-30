@@ -399,13 +399,13 @@ let listRows=[];
 /* ---------- daily bars (for swing setups and backtests) ---------- */
 const B={},BSH={};
 function loadBarShard(k){return BSH[k]||(BSH[k]=fetch('b/'+k+'.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{for(const t in d)B[t]=prep(d[t])}).catch(()=>{delete BSH[k]}))}
-/* ---------- intraday candles (1 hour, 15 minutes) from the daily update's Yahoo download ---------- */
+/* ---------- intraday candles (1 hour, 15 minutes) from Zerodha Kite, one file per stock ---------- */
 const IB={60:{},15:{}},ISH={};let IM=null;
 async function loadIntra(tf,ts,onp){
   if(!IM)IM=await fetch('i/meta.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{}).catch(()=>({}));
-  const m=IM[tf];if(!m)return false;
-  const ks=[...new Set(ts.map(sk))].filter(k=>m.shards.includes(k));let done=0;onp&&onp(0,ks.length);
-  await Promise.all(ks.map(k=>(ISH[tf+k]||(ISH[tf+k]=fetch(`i/${tf}/${k}.json`,{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{for(const t in d)IB[tf][t]=d[t]}).catch(()=>{delete ISH[tf+k]}))).then(()=>{done++;onp&&onp(done,ks.length)})));
+  const m=IM[tf];if(!m)return false;const have=new Set(m.stocks);
+  const want=ts.filter(t=>have.has(t));let done=0;onp&&onp(0,want.length);
+  await Promise.all(want.map(t=>(ISH[tf+t]||(ISH[tf+t]=fetch(`i/${tf}/${encodeURIComponent(t)}.json`,{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{IB[tf][t]=d}).catch(()=>{delete ISH[tf+t]}))).then(()=>{done++;onp&&onp(done,want.length)})));
   return true;
 }
 const istr=m=>new Date((m+330)*6e4).toISOString().slice(0,16).replace('T',' '); /* minutes since 1970 UTC -> India time */
@@ -621,7 +621,7 @@ function btForm(){
   for(const[id,k]of Object.entries(f))$(id).value=bt[k];
   $('btStockRow').hidden=bt.uni!=='one';
   const tfUI=()=>{const intra=(bt.tf||'d')!=='d';$('btPeriodRow').hidden=intra;$('btHoldL').textContent=intra?'Max candles held':'Max days held';
-    $('btTfNote').hidden=!intra;if(intra)$('btTfNote').textContent=`Intraday tests use every ${bt.tf==='60'?'1-hour candle (about 2 years)':'15-minute candle (60 days at the start, growing each day)'} the app has, on one stock or your watchlist (up to 40 stocks).`};
+    $('btTfNote').hidden=!intra;if(intra)$('btTfNote').textContent=`Intraday tests use every ${bt.tf==='60'?'1-hour candle (from 2019)':'15-minute candle (the last 2 years)'} the app has from Zerodha Kite${IM&&IM[bt.tf]?', up to '+fd(IM[bt.tf].end):''}, on one stock or your watchlist (up to 40 stocks).`};
   tfUI();
   $('btSetDesc').textContent=SET[bt.setup].d;
   /* a strategy with fixed rules shows its own values and locks those fields (your settings for the others are kept) */
@@ -647,7 +647,7 @@ async function runBT(){
   $('btRun').disabled=true;out.innerHTML=`<p class="empty" role="status" id="btLoad">Loading ${intra?TFN+' candles':'daily price history'}…</p>`;
   const prog=(a,n)=>{const x=$('btLoad');if(x)x.textContent=`Loading ${intra?TFN+' candles':'daily price history'}… ${n?Math.round(a/n*100):0}%`};
   if(intra){const ok=await loadIntra(tf,ts,prog);X=ok?intraSet(tf,ts):null;
-    if(!X||!Object.keys(X.bars).length){$('btRun').disabled=false;out.innerHTML=`<p class="empty">No ${TFN} candles are available for ${ts.length===1?esc(ts[0]):'these stocks'} yet. They arrive with the daily update.</p>`;return}}
+    if(!X||!Object.keys(X.bars).length){$('btRun').disabled=false;out.innerHTML=`<p class="empty">No ${TFN} candles are available for ${ts.length===1?esc(ts[0]):'these stocks'} yet. They arrive when you run the Kite download after logging in to Kite.</p>`;return}}
   else await loadBars(ts,prog);
   out.innerHTML='<p class="empty" role="status">Running backtest…</p>';
   await new Promise(r=>setTimeout(r,30));
@@ -680,7 +680,7 @@ async function runBT(){
     <div><h2>Worst stocks for this setup</h2><ul class="list">${best.slice(-8).reverse().map(([t,n,s])=>`<li><button class="row" data-t="${esc(t)}"><span class="nm"><b>${esc(t)}</b><small>${n} trade${n>1?'s':''}</small></span><span class="px"><b class="${cls(s)}">${pct(s)}</b></span></button></li>`).join('')}</ul></div></div>`:''}
     <h2>Latest trades</h2>
     <div class="scroll"><table class="tt"><thead><tr><th>Stock</th><th>Entry</th><th>Exit</th><th>${intra?'Candles':'Days'}</th><th>Result</th><th>Why</th></tr></thead><tbody>${recent.map(x=>`<tr><td><b>${esc(x.t)}</b></td><td>${fd(ds[x.ed])}<br><small>₹${fp(x.entry)}</small></td><td>${x.why==='Open'?'Still open':fd(ds[x.xd])}<br><small>₹${fp(x.exit)}</small></td><td>${x.days}</td><td class="${cls(x.ret)}"><b>${pct(x.ret,1)}</b><br><small>${(x.R>=0?'+':'')+num(x.R,2)}R</small></td><td>${esc(x.why)}</td></tr>`).join('')}</tbody></table></div>
-    <p class="note">${intra?`On ${TFN} candles every rule counts candles instead of days: a "20-day" breakout is a 20-candle breakout, the "200-day" average is 200 candles. Signals are read on each candle's close and bought at the next candle's open. Candles come from Yahoo Finance (unofficial) and can have gaps.</p><p class="note">`:''}Signals are read on each day's close and bought at the next session's open (NR7 buys only above the signal high). Stops and targets are checked on daily highs and lows; when both could have hit on the same day the stop is assumed. Past results on adjusted end-of-day data do not include slippage beyond the cost you set, and they don't predict future returns.</p>${sx.pf==='A'?`<p class="note">Strategy A: buys only when the price reaches the signal day's high in the next three sessions (at the open if it opens above by at most 0.5 ATR, skipped if more). The equity curve is marked to market at each close. The market filter needs 200 days of index history, so the first possible signal is in mid-2008. Stocks are today's Nifty 500, and old prices are adjusted for later splits, bonuses and dividends, so the \u20b950 price test reads adjusted prices.</p>`:''}`;
+    <p class="note">${intra?`On ${TFN} candles every rule counts candles instead of days: a "20-day" breakout is a 20-candle breakout, the "200-day" average is 200 candles. Signals are read on each candle's close and bought at the next candle's open. Candles come from Zerodha Kite and are added each time you log in to Kite.</p><p class="note">`:''}Signals are read on each day's close and bought at the next session's open (NR7 buys only above the signal high). Stops and targets are checked on daily highs and lows; when both could have hit on the same day the stop is assumed. Past results on adjusted end-of-day data do not include slippage beyond the cost you set, and they don't predict future returns.</p>${sx.pf==='A'?`<p class="note">Strategy A: buys only when the price reaches the signal day's high in the next three sessions (at the open if it opens above by at most 0.5 ATR, skipped if more). The equity curve is marked to market at each close. The market filter needs 200 days of index history, so the first possible signal is in mid-2008. Stocks are today's Nifty 500, and old prices are adjusted for later splits, bonuses and dividends, so the \u20b950 price test reads adjusted prices.</p>`:''}`;
   chart2($('btChart'),rows);
   lastBT=R.taken;
 }
